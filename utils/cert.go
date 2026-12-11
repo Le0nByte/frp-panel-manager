@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"fmt"
 
 	"github.com/VaalaCat/frp-panel/utils/logger"
 	"google.golang.org/grpc/credentials"
@@ -64,7 +65,11 @@ func TLSClientCert(caPem []byte) (credentials.TransportCredentials, error) {
 // false (spec §10.5).
 func TLSClientCertWithSkipVerify(caPem []byte, skip bool) (credentials.TransportCredentials, error) {
 	certpool := x509.NewCertPool()
-	certpool.AppendCertsFromPEM(caPem)
+	// An empty pool would make every handshake fail later with the opaque
+	// "x509: certificate signed by unknown authority"; fail fast instead.
+	if !certpool.AppendCertsFromPEM(caPem) && !skip {
+		return nil, fmt.Errorf("no valid CA certificate in master response (%d bytes)", len(caPem))
+	}
 
 	config := &tls.Config{
 		RootCAs:            certpool,

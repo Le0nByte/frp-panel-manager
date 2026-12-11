@@ -93,9 +93,13 @@ func httpCli(cfg conf.Config) *req.Client {
 	return c
 }
 
-func GetClientCert(appInstance app.Application, clientID, clientSecret string, clientType pb.ClientType) []byte {
+// GetClientCert fetches the master CA used to verify the RPC endpoint. Every
+// failure is returned (never a silent nil): a nil CA used to produce an empty
+// RootCAs pool and an endless "certificate signed by unknown authority" loop.
+func GetClientCert(appInstance app.Application, clientID, clientSecret string, clientType pb.ClientType) ([]byte, error) {
 	apiEndpoint := conf.GetAPIURL(appInstance.GetConfig())
 	c := httpCli(appInstance.GetConfig())
+	url := apiEndpoint + "/api/v1/auth/cert"
 
 	rawReq, err := proto.Marshal(&pb.GetClientCertRequest{
 		ClientId:     clientID,
@@ -103,20 +107,29 @@ func GetClientCert(appInstance app.Application, clientID, clientSecret string, c
 		ClientType:   clientType,
 	})
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("marshal cert request: %w", err)
 	}
 	r, err := c.R().SetHeader("Content-Type", "application/x-protobuf").
-		SetBodyBytes(rawReq).Post(apiEndpoint + "/api/v1/auth/cert")
+		SetBodyBytes(rawReq).Post(url)
 	if err != nil {
-		return nil
+		var certErr *tls.CertificateVerificationError
+		if errors.As(err, &certErr) {
+			return nil, fmt.Errorf("request %s: %w (self-signed master api? trust its CA, or set CLIENT_TLS_INSECURE_SKIP_VERIFY=true / --tls-insecure-skip-verify)", url, err)
+		}
+		return nil, fmt.Errorf("request %s: %w", url, err)
+	}
+	if !r.IsSuccessState() {
+		return nil, fmt.Errorf("request %s: unexpected status %d", url, r.StatusCode)
 	}
 
 	resp := &pb.GetClientCertResponse{}
-	err = proto.Unmarshal(r.Bytes(), resp)
-	if err != nil {
-		return nil
+	if err := proto.Unmarshal(r.Bytes(), resp); err != nil {
+		return nil, fmt.Errorf("decode cert response from %s: %w", url, err)
 	}
-	return resp.Cert
+	if len(resp.Cert) == 0 {
+		return nil, fmt.Errorf("master returned empty cert from %s (check client id / secret)", url)
+	}
+	return resp.Cert, nil
 }
 
 func InitClient(cfg conf.Config, clientID, joinToken string, ephemeral *bool) (*pb.InitClientResponse, error) {

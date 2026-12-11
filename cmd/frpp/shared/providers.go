@@ -238,15 +238,31 @@ func NewServerAPI(param struct {
 	return api.NewApiService(l, param.ServerRouter, true)
 }
 
+// newBootstrapCred fetches the master CA and builds the RPC credentials,
+// propagating every failure so the caller never logs a false success.
+func newBootstrapCred(appInstance app.Application, clientID, clientSecret string, clientType pb.ClientType) (credentials.TransportCredentials, error) {
+	cfg := appInstance.GetConfig()
+	caPem, err := rpc.GetClientCert(appInstance, clientID, clientSecret, clientType)
+	if err != nil {
+		// Even with verification skipped a failure here is real (bad
+		// secret, wrong api url, empty response); never hide it.
+		return nil, err
+	}
+	if cfg.Client.TLSInsecureSkipVerify {
+		logger.Logger(context.Background()).Warn("TLS certificate verification is DISABLED (CLIENT_TLS_INSECURE_SKIP_VERIFY / --tls-insecure-skip-verify); test environments only")
+	}
+	return utils.TLSClientCertWithSkipVerify(caPem, cfg.Client.TLSInsecureSkipVerify)
+}
+
 func NewServerCred(appInstance app.Application) credentials.TransportCredentials {
 	cfg := appInstance.GetConfig()
 	clientID := cfg.Client.ID
 	clientSecret := cfg.Client.Secret
 	ctx := context.Background()
 
-	cred, err := utils.TLSClientCertWithSkipVerify(rpc.GetClientCert(appInstance, clientID, clientSecret, pb.ClientType_CLIENT_TYPE_FRPS), cfg.Client.TLSInsecureSkipVerify)
+	cred, err := newBootstrapCred(appInstance, clientID, clientSecret, pb.ClientType_CLIENT_TYPE_FRPS)
 	if err != nil {
-		logger.Logger(ctx).WithError(err).Fatal("new tls client cert failed")
+		logger.Logger(ctx).WithError(err).Fatal("new tls server cert failed")
 	}
 	logger.Logger(ctx).Infof("new tls server cert success")
 
@@ -259,7 +275,7 @@ func NewClientCred(appInstance app.Application) credentials.TransportCredentials
 	clientSecret := cfg.Client.Secret
 	ctx := context.Background()
 
-	cred, err := utils.TLSClientCertWithSkipVerify(rpc.GetClientCert(appInstance, clientID, clientSecret, pb.ClientType_CLIENT_TYPE_FRPC), cfg.Client.TLSInsecureSkipVerify)
+	cred, err := newBootstrapCred(appInstance, clientID, clientSecret, pb.ClientType_CLIENT_TYPE_FRPC)
 	if err != nil {
 		logger.Logger(ctx).WithError(err).Fatal("new tls client cert failed")
 	}

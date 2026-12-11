@@ -37,6 +37,10 @@ type CommonArgs struct {
 	JoinToken *string
 
 	Ephemeral *bool
+
+	// TLSInsecureSkipVerify is nil when the flag was not given, so the
+	// CLIENT_TLS_INSECURE_SKIP_VERIFY env value is kept.
+	TLSInsecureSkipVerify *bool
 }
 
 func BuildCommand(fs embed.FS) *cobra.Command {
@@ -72,6 +76,7 @@ func AddCommonFlags(commonCmd *cobra.Command) {
 	commonCmd.Flags().String("api-url", "", "api url, master api url, scheme can be http/https://hostname:port")
 	commonCmd.Flags().StringP("join-token", "j", "", "your token from master, auto join with out webui")
 	commonCmd.Flags().Bool("ephemeral", true, "auto join with join-token, whether the client is ephemeral, change flag to --ephemeral=false to disable")
+	commonCmd.Flags().Bool("tls-insecure-skip-verify", false, "skip master tls certificate verification (self-signed master), same as CLIENT_TLS_INSECURE_SKIP_VERIFY=true, test environments only")
 
 	// deprecated start
 	commonCmd.Flags().StringP("app", "a", "", "app secret")
@@ -128,6 +133,12 @@ func GetCommonArgs(cmd *cobra.Command) CommonArgs {
 
 	if ephemeral, err := cmd.Flags().GetBool("ephemeral"); err == nil {
 		commonArgs.Ephemeral = &ephemeral
+	}
+
+	if f := cmd.Flags().Lookup("tls-insecure-skip-verify"); f != nil && f.Changed {
+		if skip, err := cmd.Flags().GetBool("tls-insecure-skip-verify"); err == nil {
+			commonArgs.TLSInsecureSkipVerify = &skip
+		}
 	}
 
 	return commonArgs
@@ -490,7 +501,7 @@ func patchConfig(appInstance app.Application, commonArgs CommonArgs) conf.Config
 		tmpCfg.Master.APIHost = *commonArgs.RpcHost
 	}
 
-	if commonArgs.ApiHost != nil && len(*commonArgs.RpcHost) > 0 {
+	if commonArgs.ApiHost != nil && len(*commonArgs.ApiHost) > 0 {
 		tmpCfg.Master.APIHost = *commonArgs.ApiHost
 	}
 
@@ -515,6 +526,9 @@ func patchConfig(appInstance app.Application, commonArgs CommonArgs) conf.Config
 	}
 	if commonArgs.RpcUrl != nil && len(*commonArgs.RpcUrl) > 0 {
 		tmpCfg.Client.RPCUrl = *commonArgs.RpcUrl
+	}
+	if commonArgs.TLSInsecureSkipVerify != nil {
+		tmpCfg.Client.TLSInsecureSkipVerify = *commonArgs.TLSInsecureSkipVerify
 	}
 
 	if lo.FromPtrOr(commonArgs.RpcPort, 0) != 0 || lo.FromPtrOr(commonArgs.ApiPort, 0) != 0 ||
